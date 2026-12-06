@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,6 +80,7 @@ fun App() {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var editor by remember { mutableStateOf<EditorState?>(null) }
+    var detail by remember { mutableStateOf<String?>(null) }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     LaunchedEffect(Unit) {
@@ -93,25 +95,26 @@ fun App() {
         bottomBar = {
             NavigationBar(containerColor = CardBg) {
                 listOf("Prices" to Icons.Default.Home, "Alerts" to Icons.Default.Notifications, "Settings" to Icons.Default.Settings).forEachIndexed { i, (l, ic) ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(ic, l) }, label = { Text(l) },
+                    NavigationBarItem(selected = tab == i && detail == null, onClick = { tab = i; detail = null }, icon = { Icon(ic, l) }, label = { Text(l) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = Card2, selectedIconColor = Teal, selectedTextColor = Teal, unselectedIconColor = Muted, unselectedTextColor = Muted))
                 }
             }
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> Home { editor = EditorState(it) }
-                1 -> Alerts { editor = EditorState(null) }
+            when {
+                detail != null -> Detail(detail!!, onBack = { detail = null }, onAlert = { editor = EditorState(detail) })
+                tab == 0 -> Home { detail = it }
+                tab == 1 -> Alerts { editor = EditorState(null) }
                 else -> SettingsScreen()
             }
         }
     }
-    editor?.let { e -> AlertEditor(e.preset) { editor = null; if (tab == 0 && e.preset != null) tab = 1 } }
+    editor?.let { e -> AlertEditor(e.preset) { saved -> editor = null; if (saved) { detail = null; tab = 1 } } }
 }
 
 @Composable
-fun Home(onAlert: (String) -> Unit) {
+fun Home(onOpen: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val q by Store.quotes.collectAsState()
@@ -120,7 +123,6 @@ fun Home(onAlert: (String) -> Unit) {
     val last by Store.last.collectAsState()
     val upd by Updater.available.collectAsState()
     var adding by remember { mutableStateOf(false) }
-    var sel by remember { mutableStateOf<Watch?>(null) }
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
     LazyVerticalGrid(
@@ -150,9 +152,9 @@ fun Home(onAlert: (String) -> Unit) {
             }
         }
         item(span = full) { Label("METALS · IBJA") }
-        items(Metals.list) { m -> MetalCard(m, q[m.id]) { onAlert(m.id) } }
+        items(Metals.list) { m -> MetalCard(m, q[m.id]) { onOpen(m.id) } }
         item(span = full) { Label("WATCHLIST") }
-        items(watch) { w -> StockCard(w, q["s:${w.symbol}"]) { sel = w } }
+        items(watch) { w -> StockCard(w, q["s:${w.symbol}"]) { onOpen("s:${w.symbol}") } }
         item {
             Box(Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(18.dp)).background(Card2).clickable { adding = true }, contentAlignment = Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -163,13 +165,6 @@ fun Home(onAlert: (String) -> Unit) {
     }
 
     if (adding) AddStock { adding = false }
-    sel?.let { w ->
-        AlertDialog(onDismissRequest = { sel = null }, containerColor = CardBg,
-            title = { Text(q["s:${w.symbol}"]?.name ?: w.name, fontSize = 18.sp) },
-            text = { Text(w.symbol, color = Muted, fontFamily = Mono) },
-            confirmButton = { TextButton(onClick = { sel = null; onAlert("s:${w.symbol}") }) { Text("Set alert", color = Teal) } },
-            dismissButton = { TextButton(onClick = { Store.setWatch(ctx, Store.watch.value.filter { it.symbol != w.symbol }); sel = null }) { Text("Remove", color = Coral) } })
-    }
 }
 
 @Composable
@@ -187,7 +182,7 @@ private fun MetalCard(m: Metal, x: Quote?, onClick: () -> Unit) {
         Text(m.name, fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(x?.let { money(it.price, it.cur) } ?: "—", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = Mono)
         Row {
-            Text(m.unit, fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.weight(1f))
+            Text(m.unit.let { x?.unit ?: it }, fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             x?.pct?.let { Text((if (it >= 0) "▲ " else "▼ ") + "%.2f%%".format(Math.abs(it)), fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Medium) }
         }
     }
@@ -284,7 +279,7 @@ fun Alerts(onNew: () -> Unit) {
 }
 
 @Composable
-fun AlertEditor(preset: String?, onClose: () -> Unit) {
+fun AlertEditor(preset: String?, onClose: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val q by Store.quotes.collectAsState()
     val watch by Store.watch.collectAsState()
@@ -295,7 +290,7 @@ fun AlertEditor(preset: String?, onClose: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     LaunchedEffect(sel) { target = q[sel]?.price?.let { String.format(Locale.US, "%.2f", it) } ?: "" }
     val name = options.firstOrNull { it.first == sel }?.second ?: sel
-    AlertDialog(onDismissRequest = onClose, containerColor = CardBg, title = { Text("New alert") },
+    AlertDialog(onDismissRequest = { onClose(false) }, containerColor = CardBg, title = { Text("New alert") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box {
@@ -316,10 +311,10 @@ fun AlertEditor(preset: String?, onClose: () -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 val t = target.replace(",", "").toDoubleOrNull()
-                if (t != null && t > 0) { Store.setAlerts(ctx, Store.alerts.value + Alert(System.currentTimeMillis(), sel, name, above, t)); onClose() }
+                if (t != null && t > 0) { Store.setAlerts(ctx, Store.alerts.value + Alert(System.currentTimeMillis(), sel, name, above, t)); onClose(true) }
             }) { Text("Save", color = Teal) }
         },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { onClose(false) }) { Text("Cancel") } })
 }
 
 @Composable
@@ -352,7 +347,8 @@ fun SettingsScreen() {
         }
 
         Section("WIDGETS") {
-            Text("Add to your home screen, or long-press the home screen → Widgets → Pulse.", color = Muted, fontSize = 13.sp)
+            Text("Pick which 4 prices the Price widget shows (any metal or any stock in your watchlist). You can also tap PULSE ✎ on the widget.", color = Muted, fontSize = 13.sp)
+            OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, ConfigActivity::class.java)) }) { Text("Choose widget prices & stocks") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { if (!Widgets.pin(ctx, true)) Toast.makeText(ctx, "Use long-press → Widgets → Pulse", Toast.LENGTH_LONG).show() }) { Text("Price widget") }
                 OutlinedButton(onClick = { if (!Widgets.pin(ctx, false)) Toast.makeText(ctx, "Use long-press → Widgets → Pulse", Toast.LENGTH_LONG).show() }) { Text("Alerts widget") }

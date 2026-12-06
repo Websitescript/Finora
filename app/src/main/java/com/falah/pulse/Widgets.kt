@@ -14,6 +14,10 @@ import java.util.Locale
 
 const val ACTION_REFRESH = "com.falah.pulse.REFRESH"
 
+fun labelOf(id: String): String =
+    if (id.startsWith("s:")) id.removePrefix("s:").removeSuffix(".NS").removeSuffix(".BO")
+    else Metals.byId(id)?.name?.substringBefore(" ·") ?: id
+
 object Widgets {
     fun updateAll(c: Context) {
         val m = AppWidgetManager.getInstance(c)
@@ -30,17 +34,19 @@ object Widgets {
         val t = if (Store.last.value > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(Store.last.value)) else "--"
         rv.setTextViewText(R.id.upd, t)
         if (price) {
-            val rows = mutableListOf("gold999", "gold916", "silver999")
-            Store.watch.value.firstOrNull()?.let { rows += "s:${it.symbol}" }
+            val rows = Store.widgetItems.value
             val ids3 = listOf(Triple(R.id.l1, R.id.p1, R.id.c1), Triple(R.id.l2, R.id.p2, R.id.c2), Triple(R.id.l3, R.id.p3, R.id.c3), Triple(R.id.l4, R.id.p4, R.id.c4))
             ids3.forEachIndexed { i, (l, p, ch) ->
-                val x = rows.getOrNull(i)?.let { q[it] }
-                rv.setTextViewText(l, x?.name?.substringBefore(" ·") ?: "")
-                rv.setTextViewText(p, x?.let { money(it.price, it.cur) } ?: "")
+                val id = rows.getOrNull(i)
+                val x = id?.let { q[it] }
+                rv.setTextViewText(l, id?.let { labelOf(it) + (if (!it.startsWith("s:")) x?.unit?.substringAfter(" · ", "")?.takeIf { d -> d.isNotEmpty() }?.let { d -> " ($d)" } ?: "" else "") } ?: "")
+                rv.setTextViewText(p, if (id == null) "" else x?.let { money(it.price, it.cur) } ?: "—")
                 val pc = x?.pct
                 rv.setTextViewText(ch, pc?.let { (if (it >= 0) "▲ " else "▼ ") + "%.2f%%".format(Math.abs(it)) } ?: "")
                 rv.setTextColor(ch, if ((pc ?: 0.0) >= 0) Color.parseColor("#2DD4BF") else Color.parseColor("#FF6B6B"))
             }
+            val cfg = PendingIntent.getActivity(c, 7, Intent(c, ConfigActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            rv.setOnClickPendingIntent(R.id.title, cfg)
         } else {
             val al = Store.alerts.value
             listOf(R.id.a1, R.id.a2, R.id.a3, R.id.a4).forEachIndexed { i, id ->

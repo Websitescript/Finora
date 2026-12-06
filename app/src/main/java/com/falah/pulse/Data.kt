@@ -9,7 +9,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.text.NumberFormat
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 data class Metal(val id: String, val name: String, val unit: String)
 data class Quote(val id: String, val name: String, val price: Double, val prev: Double?, val unit: String, val cur: String, val ts: Long) {
@@ -19,6 +21,18 @@ data class Watch(val symbol: String, val name: String)
 data class Alert(val id: Long, val assetId: String, val assetName: String, val above: Boolean, val target: Double, val active: Boolean = true, val firedAt: Long = 0)
 data class Settings(val alertNotif: Boolean = true, val summary: Boolean = false, val live: Boolean = false)
 
+data class Pt(val k: Int, val v: Double)
+private typealias Row = Pair<Int, List<Double?>>
+
+private val MON = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+fun dkLabel(k: Int) = "${k % 100} ${MON[(k / 100) % 100 - 1]}"
+fun dkFull(k: Int) = "${k % 100} ${MON[(k / 100) % 100 - 1]} ${k / 10000}"
+fun todayKey(): Int = keyDaysAgo(0)
+fun keyDaysAgo(n: Int): Int {
+    val c = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")); c.add(Calendar.DAY_OF_YEAR, -n)
+    return c.get(Calendar.YEAR) * 10000 + (c.get(Calendar.MONTH) + 1) * 100 + c.get(Calendar.DAY_OF_MONTH)
+}
+
 object Metals {
     val list = listOf(
         Metal("gold999", "Gold 24K · 999", "per 10 g"),
@@ -26,7 +40,7 @@ object Metals {
         Metal("gold750", "Gold 18K · 750", "per 10 g"),
         Metal("gold995", "Gold 995", "per 10 g"),
         Metal("silver999", "Silver 999", "per kg"),
-        Metal("plat999", "Platinum 999", "per g"),
+        Metal("plat999", "Platinum 999", "per 10 g"),
     )
     fun byId(id: String) = list.firstOrNull { it.id == id }
 }
@@ -44,6 +58,15 @@ object Store {
     val watch = MutableStateFlow<List<Watch>>(emptyList())
     val alerts = MutableStateFlow<List<Alert>>(emptyList())
     val settings = MutableStateFlow(Settings())
+    val widgetItems = MutableStateFlow<List<String>>(emptyList())
+    private val hist = mutableMapOf<String, MutableMap<Int, Double>>()
+    fun histOf(id: String): Map<Int, Double> = hist[id] ?: emptyMap()
+    fun record(id: String, k: Int, v: Double) { hist.getOrPut(id) { mutableMapOf() }[k] = v }
+    fun saveHist(c: Context) {
+        val o = JSONObject()
+        hist.forEach { (id, m) -> o.put(id, m.toSortedMap().entries.toList().takeLast(500).joinToString(",") { "${it.key}:${it.value}" }) }
+        sp(c).edit().putString("hist", o.toString()).apply()
+    }
     val busy = MutableStateFlow(false)
     val last = MutableStateFlow(0L)
 
@@ -70,6 +93,16 @@ object Store {
             for (i in 0 until a.length()) a.getJSONObject(i).let { w += Watch(it.getString("s"), it.getString("n")) }
         }
         watch.value = w
+        runCatching {
+            val o = JSONObject(p.getString("hist", "{}"))
+            o.keys().forEach { id ->
+                val m = mutableMapOf<Int, Double>()
+                o.getString(id).split(",").forEach { e -> e.split(":").let { if (it.size == 2) m[it[0].toInt()] = it[1].toDouble() } }
+                hist[id] = m
+            }
+        }
+        widgetItems.value = p.getString("w_items", null)?.split("|")?.filter { it.isNotBlank() }
+            ?: (listOf("gold999", "gold916", "silver999") + w.take(1).map { "s:${it.symbol}" })
         val al = mutableListOf<Alert>()
         runCatching {
             val a = JSONArray(p.getString("alerts", "[]"))
@@ -103,6 +136,12 @@ object Store {
         Widgets.updateAll(c)
     }
 
+    fun setWidgetItems(c: Context, l: List<String>) {
+        widgetItems.value = l
+        sp(c).edit().putString("w_items", l.joinToString("|")).apply()
+        Widgets.updateAll(c)
+    }
+
     fun setSettings(c: Context, s: Settings) {
         settings.value = s
         sp(c).edit().putBoolean("s_alert", s.alertNotif).putBoolean("s_sum", s.summary).putBoolean("s_live", s.live).apply()
@@ -111,11 +150,11 @@ object Store {
 }
 
 object Api {
-    fun get(url: String): String {
+    fun get(url: String, html: Boolean = false): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 20000
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Pulse")
-        c.setRequestProperty("Accept", "application/json")
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/124 Safari/537.36")
+        c.setRequestProperty("Accept", if (html) "text/html,*/*" else "application/json")
         try {
             if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
             return c.inputStream.bufferedReader().readText()
@@ -124,24 +163,128 @@ object Api {
 
     private fun num(s: String?) = s?.replace(",", "")?.trim()?.toDoubleOrNull()?.takeIf { it > 0 }
 
-    /** IBJA rates via the same API BullionDesk uses. Latest session (PM if published, else AM). */
-    fun metals(): Map<String, Double> {
-        val out = mutableMapOf<String, Double>()
+    data class MetalRate(val price: Double, val prev: Double?, val note: String?, val dk: Int = 0)
+
+    private val rowRe = Regex("<tr[^>]*>(.*?)</tr>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val cellRe = Regex("<t[dh][^>]*>(.*?)</t[dh]>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val tagRe = Regex("<[^>]+>")
+    private val dateRe = Regex("\\d{2}/\\d{2}/\\d{4}")
+
+    private fun dateKey(d: String): Int { val p = d.split("/"); return p[2].toInt() * 10000 + p[1].toInt() * 100 + p[0].toInt() }
+
+    // column in the IBJA history tables: date | 999 | 995 | 916 | 750 | 585 | silver | platinum
+    private val cols = mapOf("gold999" to 1, "gold995" to 2, "gold916" to 3, "gold750" to 4, "silver999" to 6, "plat999" to 7)
+    private val spans = mapOf("gold999" to "Gold999", "gold995" to "Gold995", "gold916" to "Gold916", "gold750" to "Gold750", "silver999" to "Silver999", "plat999" to "Platinum999")
+
+    private fun cell(r: Row, c: Int) = r.second.getOrNull(c - 1)?.takeIf { it > 0 }
+
+    /** AM table and PM table from the page; each newest-first. */
+    private fun tables(html: String): Pair<List<Row>, List<Row>> {
+        val rows = mutableListOf<Row>()
+        rowRe.findAll(html).forEach { m ->
+            val cs = cellRe.findAll(m.groupValues[1]).map { tagRe.replace(it.groupValues[1], "").replace("&nbsp;", " ").trim() }.toList()
+            if (cs.size >= 7 && dateRe.matches(cs[0])) rows += dateKey(cs[0]) to cs.drop(1).map { num(it) }
+        }
+        var split = rows.size
+        for (i in 1 until rows.size) if (rows[i].first >= rows[i - 1].first) { split = i; break }
+        return if (split < rows.size) rows.subList(0, split) to rows.subList(split, rows.size) else emptyList<Row>() to rows
+    }
+
+    private fun span(html: String, id: String) = Regex("id=\"$id\"[^>]*>\\s*([0-9,.]+)\\s*<").find(html)?.groupValues?.get(1)?.let { num(it) }
+
+    /** Straight from ibjarates.com: today's live rate if published, otherwise the latest published close (weekends / holidays) with the date noted. */
+    private fun ibjaSite(): Map<String, MetalRate> {
+        val html = get("https://www.ibjarates.com/index.html", html = true)
+        val today = todayKey()
+        val (am, pm) = tables(html)
+        val out = mutableMapOf<String, MetalRate>()
+        for ((id, c) in cols) {
+            val live = span(html, "lbl${spans[id]}_PM") ?: span(html, "lbl${spans[id]}_AM")
+            if (live != null) {
+                val prev = pm.firstOrNull { it.first < today && cell(it, c) != null }?.let { cell(it, c) }
+                out[id] = MetalRate(live, prev, null, today)
+                continue
+            }
+            val best = listOfNotNull(pm.firstOrNull { cell(it, c) != null }, am.firstOrNull { cell(it, c) != null }).maxByOrNull { it.first } ?: continue
+            val price = cell(best, c) ?: continue
+            val prev = pm.firstOrNull { it.first < best.first && cell(it, c) != null }?.let { cell(it, c) }
+            out[id] = MetalRate(price, prev, if (best.first == today) null else dkLabel(best.first), best.first)
+        }
+        return out
+    }
+
+    /** The longer daily series the IBJA page ships in hidden fields. Only accepted if it parses and agrees with the table. */
+    private fun hiddenSeries(html: String, field: String): Map<Int, Double> {
+        val tag = Regex("<input[^>]*id=\"$field\"[^>]*>", RegexOption.IGNORE_CASE).find(html)?.value ?: return emptyMap()
+        val v = Regex("value=\"([^\"]*)\"").find(tag)?.groupValues?.get(1) ?: return emptyMap()
+        val raw = v.replace("&quot;", "\"").replace("&amp;", "&").replace("&#39;", "'")
+        val d = "(\\d{2}/\\d{2}/\\d{4}|\\d{4}-\\d{2}-\\d{2})"
+        fun key(s: String) = if (s.contains('/')) dateKey(s) else s.replace("-", "").toInt()
+        val out = mutableMapOf<Int, Double>()
+        Regex("$d\\D{1,30}?(\\d{3,7}(?:\\.\\d+)?)").findAll(raw).forEach { out[key(it.groupValues[1])] = it.groupValues[2].toDouble() }
+        if (out.size < 5) {
+            out.clear()
+            Regex("(\\d{3,7}(?:\\.\\d+)?)\\D{1,30}?$d").findAll(raw).forEach { out[key(it.groupValues[2])] = it.groupValues[1].toDouble() }
+        }
+        return if (out.size >= 5) out else emptyMap()
+    }
+
+    /** Daily closes for one metal: page tables (PM, else AM) + the hidden long series when it checks out. */
+    fun metalSeries(id: String): Map<Int, Double> {
+        val c = cols[id] ?: return emptyMap()
+        val html = get("https://www.ibjarates.com/index.html", html = true)
+        val (am, pm) = tables(html)
+        val out = mutableMapOf<Int, Double>()
+        for (r in am) cell(r, c)?.let { out[r.first] = it }
+        for (r in pm) cell(r, c)?.let { out[r.first] = it }
+        val field = when (id) { "gold999" -> "HdnGold"; "silver999" -> "HdnSilver"; else -> null }
+        if (field != null) {
+            val h = hiddenSeries(html, field)
+            val known = pm.firstOrNull { cell(it, c) != null }?.let { cell(it, c) }
+            if (h.isNotEmpty() && (known == null || h.values.any { Math.abs(it - known) < 1.0 })) h.forEach { (k, v) -> out.putIfAbsent(k, v) }
+        }
+        return out
+    }
+
+    /** Stock / index daily closes between two yyyyMMdd keys. */
+    fun stockSeries(symbol: String, from: Int, to: Int): List<Pt> {
+        fun epoch(k: Int): Long = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { clear(); set(k / 10000, (k / 100) % 100 - 1, k % 100) }.timeInMillis / 1000
+        val u = "https://query1.finance.yahoo.com/v8/finance/chart/${URLEncoder.encode(symbol, "UTF-8")}?period1=${epoch(from) - 86400}&period2=${epoch(to) + 2 * 86400}&interval=1d"
+        val r = JSONObject(get(u)).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
+        val ts = r.optJSONArray("timestamp") ?: return emptyList()
+        val off = r.getJSONObject("meta").optLong("gmtoffset", 0)
+        val close = r.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).getJSONArray("close")
+        val out = mutableListOf<Pt>()
+        for (i in 0 until ts.length()) {
+            if (close.isNull(i)) continue
+            val c = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = (ts.getLong(i) + off) * 1000 }
+            out += Pt(c.get(Calendar.YEAR) * 10000 + (c.get(Calendar.MONTH) + 1) * 100 + c.get(Calendar.DAY_OF_MONTH), close.getDouble(i))
+        }
+        return out.filter { it.k in from..to }
+    }
+
+    /** Fallback: the ibja-api.vercel.app endpoints BullionDesk uses. */
+    private fun ibjaApi(): Map<String, MetalRate> {
+        val out = mutableMapOf<String, MetalRate>()
         val base = "https://ibja-api.vercel.app"
         runCatching {
             val j = JSONObject(get("$base/latest"))
-            for (p in listOf("999", "995", "916", "750")) {
-                (num(j.optString("lblGold${p}_PM")) ?: num(j.optString("lblGold${p}_AM")))?.let { out["gold$p"] = it }
-            }
+            for (p in listOf("999", "995", "916", "750")) (num(j.optString("lblGold${p}_PM")) ?: num(j.optString("lblGold${p}_AM")))?.let { out["gold$p"] = MetalRate(it, null, null) }
         }
         runCatching {
             val j = JSONObject(get("$base/silver/latest"))
-            (num(j.optString("lblSilver999_PM")) ?: num(j.optString("lblSilver999_AM")))?.let { out["silver999"] = it }
+            (num(j.optString("lblSilver999_PM")) ?: num(j.optString("lblSilver999_AM")))?.let { out["silver999"] = MetalRate(it, null, null) }
         }
         runCatching {
             val j = JSONObject(get("$base/platinum/latest"))
-            (num(j.optString("lblPlatinum999_PM")) ?: num(j.optString("lblPlatinum999_AM")))?.let { out["plat999"] = it }
+            (num(j.optString("lblPlatinum999_PM")) ?: num(j.optString("lblPlatinum999_AM")))?.let { out["plat999"] = MetalRate(it, null, null) }
         }
+        return out
+    }
+
+    fun metals(): Map<String, MetalRate> {
+        val out = runCatching { ibjaSite() }.getOrDefault(emptyMap()).toMutableMap()
+        if (out.size < cols.size) runCatching { ibjaApi() }.getOrDefault(emptyMap()).forEach { (k, v) -> out.putIfAbsent(k, v) }
         return out
     }
 
@@ -179,11 +322,12 @@ object Repo {
             coroutineScope {
                 val m = async { runCatching { Api.metals() }.getOrDefault(emptyMap()) }
                 val s = Store.watch.value.map { w -> async { w to runCatching { Api.stock(w) }.getOrNull() } }
-                m.await().forEach { (id, price) ->
+                m.await().forEach { (id, r) ->
                     val mt = Metals.byId(id) ?: return@forEach
                     val o = old[id]
-                    val prev = if (o != null && o.price != price) o.price else o?.prev
-                    new[id] = Quote(id, mt.name, price, prev, mt.unit, "INR", now); ok = true
+                    val prev = r.prev ?: if (o != null && o.price != r.price) o.price else o?.prev
+                    new[id] = Quote(id, mt.name, r.price, prev, mt.unit + (r.note?.let { " · $it" } ?: ""), "INR", now); ok = true
+                    if (r.dk > 0) Store.record(id, r.dk, r.price)
                 }
                 s.awaitAll().forEach { (_, q) -> if (q != null) { new[q.id] = q.copy(ts = now); ok = true } }
             }
@@ -191,6 +335,7 @@ object Repo {
             Store.quotes.value = new
             Store.last.value = now
             Store.saveQuotes(app)
+            Store.saveHist(app)
 
             val fired = mutableListOf<Pair<Alert, Double>>()
             val al = Store.alerts.value.map { a ->
@@ -207,5 +352,16 @@ object Repo {
             if (Store.settings.value.live) Notifier.live(app)
             true
         } finally { Store.busy.value = false }
+    }
+}
+
+object History {
+    /** Closes between two yyyyMMdd keys (inclusive), oldest first. */
+    fun load(id: String, from: Int, to: Int): List<Pt> {
+        if (id.startsWith("s:")) return Api.stockSeries(id.removePrefix("s:"), from, to)
+        val m = mutableMapOf<Int, Double>()
+        m.putAll(Store.histOf(id))
+        runCatching { Api.metalSeries(id) }.getOrNull()?.let { m.putAll(it) }
+        return m.filterKeys { it in from..to }.toSortedMap().map { Pt(it.key, it.value) }
     }
 }

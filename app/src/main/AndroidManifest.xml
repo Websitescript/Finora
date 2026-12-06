@@ -19,6 +19,12 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".ConfigActivity" android:exported="true" android:theme="@style/Theme.Pulse">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <receiver android:name=".PriceWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

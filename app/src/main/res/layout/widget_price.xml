@@ -4,8 +4,8 @@
     android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_bg">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:text="PULSE" android:textColor="#F5C451" android:textSize="11sp" android:textStyle="bold" android:letterSpacing="0.15" />
+        <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="PULSE  ✎" android:textColor="#F5C451" android:textSize="11sp" android:textStyle="bold" android:letterSpacing="0.15" />
         <TextView android:id="@+id/upd" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:textColor="#8A94A0" android:textSize="10sp" />
         <TextView android:id="@+id/refresh" android:layout_width="wrap_content" android:layout_height="wrap_content"
