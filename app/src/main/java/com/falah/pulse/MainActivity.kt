@@ -146,7 +146,7 @@ fun Home(onOpen: (String) -> Unit) {
         item(span = full) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Pulse", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Finora", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Text("Updated ${clock(last)} · next auto ${Scheduler.nextLabel()}", fontSize = 12.sp, color = Muted)
                 }
                 val spin = rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "rot")
@@ -356,15 +356,15 @@ fun SettingsScreen() {
             OutlinedButton(onClick = {
                 runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))) }
             }) { Text("Allow background activity") }
-            Text("Realme tip: Settings → Apps → Pulse → Battery usage → Allow background activity, and turn on Auto-launch, so the 3 daily updates are never skipped.", color = Muted, fontSize = 12.sp)
+            Text("Realme tip: Settings → Apps → Finora → Battery usage → Allow background activity, and turn on Auto-launch, so the 3 daily updates are never skipped.", color = Muted, fontSize = 12.sp)
         }
 
         Section("WIDGETS") {
-            Text("Pick which 4 prices the Price widget shows (any metal or any stock in your watchlist). You can also tap PULSE ✎ on the widget.", color = Muted, fontSize = 13.sp)
+            Text("Choose which prices and stocks the Price widget lists. It scrolls, so add as many as you like. You can also tap FINORA ✎ on the widget.", color = Muted, fontSize = 13.sp)
             OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, ConfigActivity::class.java)) }) { Text("Choose widget prices & stocks") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { if (!Widgets.pin(ctx, true)) Toast.makeText(ctx, "Use long-press → Widgets → Pulse", Toast.LENGTH_LONG).show() }) { Text("Price widget") }
-                OutlinedButton(onClick = { if (!Widgets.pin(ctx, false)) Toast.makeText(ctx, "Use long-press → Widgets → Pulse", Toast.LENGTH_LONG).show() }) { Text("Alerts widget") }
+                OutlinedButton(onClick = { if (!Widgets.pin(ctx, true)) Toast.makeText(ctx, "Use long-press → Widgets → Finora", Toast.LENGTH_LONG).show() }) { Text("Price widget") }
+                OutlinedButton(onClick = { if (!Widgets.pin(ctx, false)) Toast.makeText(ctx, "Use long-press → Widgets → Finora", Toast.LENGTH_LONG).show() }) { Text("Alerts widget") }
             }
         }
 

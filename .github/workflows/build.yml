@@ -1,4 +1,4 @@
-name: Build Pulse APK
+name: Build Finora APK
 on:
   push:
     branches: [main]
@@ -18,13 +18,13 @@ jobs:
         with:
           gradle-version: 8.9
       - run: gradle assembleRelease --no-daemon
-      - run: cp app/build/outputs/apk/release/app-release.apk Pulse.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk Finora.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Pulse
-          path: Pulse.apk
+          name: Finora
+          path: Finora.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Pulse 1.${{ github.run_number }}
-          files: Pulse.apk
+          name: Finora 1.${{ github.run_number }}
+          files: Finora.apk

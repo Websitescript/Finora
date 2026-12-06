@@ -110,7 +110,7 @@ object Notifier {
         channels(c)
         val q = Store.quotes.value
         val g = q["gold999"]; val s = q["silver999"]
-        val title = listOfNotNull(g?.let { "Gold ${money(it.price, it.cur)}" }, s?.let { "Silver ${money(it.price, it.cur)}" }).joinToString("  ·  ").ifBlank { "Pulse" }
+        val title = listOfNotNull(g?.let { "Gold ${money(it.price, it.cur)}" }, s?.let { "Silver ${money(it.price, it.cur)}" }).joinToString("  ·  ").ifBlank { "Finora" }
         val text = Store.watch.value.take(3).mapNotNull { w -> q["s:${w.symbol}"]?.let { "${w.symbol.removeSuffix(".NS")} ${money(it.price, it.cur)}" } }.joinToString("   ")
         val b = NotificationCompat.Builder(c, CH_LIVE).setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title).setContentText(text).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open(c))

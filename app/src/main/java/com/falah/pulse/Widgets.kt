@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.widget.RemoteViews
+import android.widget.RemoteViewsService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,17 +35,8 @@ object Widgets {
         val t = if (Store.last.value > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(Store.last.value)) else "--"
         rv.setTextViewText(R.id.upd, t)
         if (price) {
-            val rows = Store.widgetItems.value
-            val ids3 = listOf(Triple(R.id.l1, R.id.p1, R.id.c1), Triple(R.id.l2, R.id.p2, R.id.c2), Triple(R.id.l3, R.id.p3, R.id.c3), Triple(R.id.l4, R.id.p4, R.id.c4))
-            ids3.forEachIndexed { i, (l, p, ch) ->
-                val id = rows.getOrNull(i)
-                val x = id?.let { q[it] }
-                rv.setTextViewText(l, id?.let { labelOf(it) + (if (!it.startsWith("s:")) x?.unit?.substringAfter(" · ", "")?.takeIf { d -> d.isNotEmpty() }?.let { d -> " ($d)" } ?: "" else "") } ?: "")
-                rv.setTextViewText(p, if (id == null) "" else x?.let { money(it.price, it.cur) } ?: "—")
-                val pc = x?.pct
-                rv.setTextViewText(ch, pc?.let { (if (it >= 0) "▲ " else "▼ ") + "%.2f%%".format(Math.abs(it)) } ?: "")
-                rv.setTextColor(ch, if ((pc ?: 0.0) >= 0) Color.parseColor("#2DD4BF") else Color.parseColor("#FF6B6B"))
-            }
+            rv.setRemoteAdapter(R.id.list, Intent(c, PriceListService::class.java))
+            rv.setPendingIntentTemplate(R.id.list, PendingIntent.getActivity(c, 8, Intent(c, MainActivity::class.java), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             val cfg = PendingIntent.getActivity(c, 7, Intent(c, ConfigActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             rv.setOnClickPendingIntent(R.id.title, cfg)
         } else {
@@ -68,6 +60,7 @@ object Widgets {
         rv.setOnClickPendingIntent(R.id.root, open)
         rv.setOnClickPendingIntent(R.id.refresh, ref)
         m.updateAppWidget(ids, rv)
+        if (price) m.notifyAppWidgetViewDataChanged(ids, R.id.list)
     }
 
     fun pin(c: Context, price: Boolean): Boolean {
@@ -90,5 +83,36 @@ class AlertWidget : AppWidgetProvider() {
     override fun onReceive(c: Context, i: Intent) {
         super.onReceive(c, i)
         if (i.action == ACTION_REFRESH) Scheduler.refreshNow(c)
+    }
+}
+
+fun rowLabel(id: String, x: Quote?): String =
+    labelOf(id) + (if (!id.startsWith("s:")) x?.unit?.substringAfter(" · ", "")?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "" else "")
+
+/** Scrollable list for the Price widget: every price or stock chosen in the picker. */
+class PriceListService : RemoteViewsService() {
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = object : RemoteViewsFactory {
+        val c: Context = applicationContext
+        var items = listOf<String>()
+        override fun onCreate() {}
+        override fun onDataSetChanged() { Store.load(c); items = Store.widgetItems.value }
+        override fun onDestroy() {}
+        override fun getCount() = items.size
+        override fun getViewAt(position: Int): RemoteViews {
+            val id = items[position]
+            val x = Store.quotes.value[id]
+            val rv = RemoteViews(c.packageName, R.layout.widget_row)
+            rv.setTextViewText(R.id.rl, rowLabel(id, x))
+            rv.setTextViewText(R.id.rp, x?.let { money(it.price, it.cur) } ?: "—")
+            val pc = x?.pct
+            rv.setTextViewText(R.id.rc, pc?.let { (if (it >= 0) "▲ " else "▼ ") + "%.2f%%".format(Math.abs(it)) } ?: "")
+            rv.setTextColor(R.id.rc, if ((pc ?: 0.0) >= 0) Color.parseColor("#2DD4BF") else Color.parseColor("#FF6B6B"))
+            rv.setOnClickFillInIntent(R.id.row, Intent())
+            return rv
+        }
+        override fun getLoadingView(): RemoteViews? = null
+        override fun getViewTypeCount() = 1
+        override fun getItemId(position: Int) = position.toLong()
+        override fun hasStableIds() = false
     }
 }

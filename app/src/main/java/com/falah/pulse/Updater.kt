@@ -36,7 +36,7 @@ object Updater {
     suspend fun install(c: Context, u: Update) {
         if (!c.packageManager.canRequestPackageInstalls()) {
             c.startActivity(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${c.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            status.value = "Allow installs from Pulse, then tap Update again"; return
+            status.value = "Allow installs from Finora, then tap Update again"; return
         }
         status.value = "Downloading…"
         val f = File(c.cacheDir, "update.apk")

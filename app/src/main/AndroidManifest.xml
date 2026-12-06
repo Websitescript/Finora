@@ -9,7 +9,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Pulse"
+        android:label="Finora"
         android:theme="@style/Theme.Pulse">
 
         <activity android:name=".MainActivity" android:exported="true">
@@ -40,6 +40,8 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_alert_info" />
         </receiver>
+
+        <service android:name=".PriceListService" android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

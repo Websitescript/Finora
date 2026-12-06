@@ -6,7 +6,11 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -45,26 +49,30 @@ private fun Picker(onSave: (List<String>) -> Unit, onCancel: () -> Unit) {
     val watch by Store.watch.collectAsState()
     val q by Store.quotes.collectAsState()
     val options = Metals.list.map { it.id to it.name } + watch.map { "s:${it.symbol}" to "${it.symbol.removeSuffix(".NS")} · ${q["s:${it.symbol}"]?.name ?: it.name}" }
-    val cur = Store.widgetItems.value
-    val slots = remember { mutableStateListOf(*Array(4) { cur.getOrNull(it) ?: "" }) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp, 40.dp, 20.dp, 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val selected = remember { mutableStateListOf(*Store.widgetItems.value.toTypedArray()) }
+    var known by remember { mutableStateOf(watch.map { it.symbol }.toSet()) }
+    var adding by remember { mutableStateOf(false) }
+    // stocks added from here are ticked automatically
+    LaunchedEffect(watch) {
+        watch.forEach { if (it.symbol !in known) selected.add("s:${it.symbol}") }
+        known = watch.map { it.symbol }.toSet()
+    }
+    Column(Modifier.fillMaxSize().padding(20.dp, 40.dp, 20.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Widget prices", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("Choose what each of the 4 rows shows. Stocks come from your watchlist (add more on the Prices tab).", color = Muted, fontSize = 13.sp)
-        slots.forEachIndexed { i, id ->
-            var open by remember { mutableStateOf(false) }
-            Box {
-                OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("${i + 1}.  " + (options.firstOrNull { it.first == id }?.second ?: "Empty"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    DropdownMenuItem(text = { Text("Empty") }, onClick = { slots[i] = ""; open = false })
-                    options.forEach { (oid, n) -> DropdownMenuItem(text = { Text(n) }, onClick = { slots[i] = oid; open = false }) }
+        Text("Tick everything the widget should list. The widget scrolls, so there is no limit.", color = Muted, fontSize = 13.sp)
+        LazyColumn(Modifier.weight(1f)) {
+            items(options) { (id, name) ->
+                Row(Modifier.fillMaxWidth().clickable { if (id in selected) selected.remove(id) else selected.add(id) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = id in selected, onCheckedChange = { if (it) selected.add(id) else selected.remove(id) }, colors = CheckboxDefaults.colors(checkedColor = Teal, checkmarkColor = Bg))
+                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
                 }
             }
         }
+        OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) { Text("+ Add a stock") }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSave(slots.filter { it.isNotBlank() }) }, colors = ButtonDefaults.buttonColors(containerColor = Teal, contentColor = Bg)) { Text("Save") }
+            Button(onClick = { onSave(options.map { it.first }.filter { it in selected }) }, colors = ButtonDefaults.buttonColors(containerColor = Teal, contentColor = Bg)) { Text("Save") }
             TextButton(onClick = onCancel) { Text("Cancel") }
         }
     }
+    if (adding) AddStock { adding = false }
 }
