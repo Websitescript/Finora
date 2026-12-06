@@ -192,14 +192,36 @@ object Api {
 
     private fun span(html: String, id: String) = Regex("id=\"$id\"[^>]*>\\s*([0-9,.]+)\\s*<").find(html)?.groupValues?.get(1)?.let { num(it) }
 
-    /** Straight from ibjarates.com: today's live rate if published, otherwise the latest published close (weekends / holidays) with the date noted. */
-    private fun ibjaSite(): Map<String, MetalRate> {
-        val html = get("https://www.ibjarates.com/index.html", html = true)
+    private val SITES = listOf("https://ibjarates.com/", "https://www.ibjarates.com/", "https://www.ibjarates.com/index.html")
+
+    private fun newest(html: String): Int { val (am, pm) = tables(html); return (am + pm).maxOfOrNull { it.first } ?: 0 }
+
+    /** Fetch IBJA pages until one is fresh (some mirrors serve an old static copy). Returns freshest first. */
+    private fun siteHtmls(): List<String> {
+        val got = mutableListOf<Pair<Int, String>>()
+        for (u in SITES) {
+            val h = runCatching { get(u, html = true) }.getOrNull() ?: continue
+            val n = newest(h)
+            got += n to h
+            if (n >= keyDaysAgo(6)) break
+        }
+        return got.sortedByDescending { it.first }.map { it.second }
+    }
+
+    private fun lastWeekdayKey(): Int {
+        val c = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        while (c.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY || c.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY) c.add(Calendar.DAY_OF_YEAR, -1)
+        return c.get(Calendar.YEAR) * 10000 + (c.get(Calendar.MONTH) + 1) * 100 + c.get(Calendar.DAY_OF_MONTH)
+    }
+
+    /** One IBJA page: today's live rate if published, otherwise the latest published close in its tables, with that date noted. */
+    private fun ibjaSite(html: String): Map<String, MetalRate> {
         val today = todayKey()
         val (am, pm) = tables(html)
+        val fresh = newest(html) >= keyDaysAgo(6)
         val out = mutableMapOf<String, MetalRate>()
         for ((id, c) in cols) {
-            val live = span(html, "lbl${spans[id]}_PM") ?: span(html, "lbl${spans[id]}_AM")
+            val live = if (fresh) span(html, "lbl${spans[id]}_PM") ?: span(html, "lbl${spans[id]}_AM") else null
             if (live != null) {
                 val prev = pm.firstOrNull { it.first < today && cell(it, c) != null }?.let { cell(it, c) }
                 out[id] = MetalRate(live, prev, null, today)
@@ -232,16 +254,17 @@ object Api {
     /** Daily closes for one metal: page tables (PM, else AM) + the hidden long series when it checks out. */
     fun metalSeries(id: String): Map<Int, Double> {
         val c = cols[id] ?: return emptyMap()
-        val html = get("https://www.ibjarates.com/index.html", html = true)
-        val (am, pm) = tables(html)
         val out = mutableMapOf<Int, Double>()
-        for (r in am) cell(r, c)?.let { out[r.first] = it }
-        for (r in pm) cell(r, c)?.let { out[r.first] = it }
-        val field = when (id) { "gold999" -> "HdnGold"; "silver999" -> "HdnSilver"; else -> null }
-        if (field != null) {
-            val h = hiddenSeries(html, field)
-            val known = pm.firstOrNull { cell(it, c) != null }?.let { cell(it, c) }
-            if (h.isNotEmpty() && (known == null || h.values.any { Math.abs(it - known) < 1.0 })) h.forEach { (k, v) -> out.putIfAbsent(k, v) }
+        for (html in siteHtmls().reversed()) {            // oldest page first so fresher pages overwrite
+            val (am, pm) = tables(html)
+            for (r in am) cell(r, c)?.let { out[r.first] = it }
+            for (r in pm) cell(r, c)?.let { out[r.first] = it }
+            val field = when (id) { "gold999" -> "HdnGold"; "silver999" -> "HdnSilver"; else -> null }
+            if (field != null) {
+                val h = hiddenSeries(html, field)
+                val known = pm.firstOrNull { cell(it, c) != null }?.let { cell(it, c) }
+                if (h.isNotEmpty() && (known == null || h.values.any { Math.abs(it - known) < 1.0 })) h.forEach { (k, v) -> out.putIfAbsent(k, v) }
+            }
         }
         return out
     }
@@ -263,28 +286,33 @@ object Api {
         return out.filter { it.k in from..to }
     }
 
+    private fun apiNote(): String? = lastWeekdayKey().let { if (it == todayKey()) null else dkLabel(it) }
+
     /** Fallback: the ibja-api.vercel.app endpoints BullionDesk uses. */
     private fun ibjaApi(): Map<String, MetalRate> {
         val out = mutableMapOf<String, MetalRate>()
         val base = "https://ibja-api.vercel.app"
         runCatching {
             val j = JSONObject(get("$base/latest"))
-            for (p in listOf("999", "995", "916", "750")) (num(j.optString("lblGold${p}_PM")) ?: num(j.optString("lblGold${p}_AM")))?.let { out["gold$p"] = MetalRate(it, null, null) }
+            for (p in listOf("999", "995", "916", "750")) (num(j.optString("lblGold${p}_PM")) ?: num(j.optString("lblGold${p}_AM")))?.let { out["gold$p"] = MetalRate(it, null, apiNote(), lastWeekdayKey()) }
         }
         runCatching {
             val j = JSONObject(get("$base/silver/latest"))
-            (num(j.optString("lblSilver999_PM")) ?: num(j.optString("lblSilver999_AM")))?.let { out["silver999"] = MetalRate(it, null, null) }
+            (num(j.optString("lblSilver999_PM")) ?: num(j.optString("lblSilver999_AM")))?.let { out["silver999"] = MetalRate(it, null, apiNote(), lastWeekdayKey()) }
         }
         runCatching {
             val j = JSONObject(get("$base/platinum/latest"))
-            (num(j.optString("lblPlatinum999_PM")) ?: num(j.optString("lblPlatinum999_AM")))?.let { out["plat999"] = MetalRate(it, null, null) }
+            (num(j.optString("lblPlatinum999_PM")) ?: num(j.optString("lblPlatinum999_AM")))?.let { out["plat999"] = MetalRate(it, null, apiNote(), lastWeekdayKey()) }
         }
         return out
     }
 
+    /** Per metal, take whichever source has the newest rate (site pages first on ties: they carry the previous close too). */
     fun metals(): Map<String, MetalRate> {
-        val out = runCatching { ibjaSite() }.getOrDefault(emptyMap()).toMutableMap()
-        if (out.size < cols.size) runCatching { ibjaApi() }.getOrDefault(emptyMap()).forEach { (k, v) -> out.putIfAbsent(k, v) }
+        val cands = siteHtmls().mapNotNull { h -> runCatching { ibjaSite(h) }.getOrNull() }.toMutableList()
+        cands += runCatching { ibjaApi() }.getOrDefault(emptyMap())
+        val out = mutableMapOf<String, MetalRate>()
+        for (id in cols.keys) cands.mapNotNull { it[id] }.maxByOrNull { it.dk }?.let { out[id] = it }
         return out
     }
 

@@ -13,6 +13,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -102,11 +109,17 @@ fun App() {
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when {
-                detail != null -> Detail(detail!!, onBack = { detail = null }, onAlert = { editor = EditorState(detail) })
-                tab == 0 -> Home { detail = it }
-                tab == 1 -> Alerts { editor = EditorState(null) }
-                else -> SettingsScreen()
+            AnimatedContent(
+                targetState = detail ?: "tab$tab",
+                transitionSpec = { (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 24 }) togetherWith fadeOut(tween(120)) },
+                label = "screen"
+            ) { s ->
+                when (s) {
+                    "tab0" -> Home { detail = it }
+                    "tab1" -> Alerts { editor = EditorState(null) }
+                    "tab2" -> SettingsScreen()
+                    else -> Detail(s, onBack = { detail = null }, onAlert = { editor = EditorState(s) })
+                }
             }
         }
     }
@@ -136,10 +149,10 @@ fun Home(onOpen: (String) -> Unit) {
                     Text("Pulse", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Text("Updated ${clock(last)} · next auto ${Scheduler.nextLabel()}", fontSize = 12.sp, color = Muted)
                 }
-                if (busy) CircularProgressIndicator(Modifier.size(24.dp), color = Teal, strokeWidth = 2.dp)
-                else IconButton(onClick = {
+                val spin = rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "rot")
+                IconButton(enabled = !busy, onClick = {
                     scope.launch { if (!Repo.refresh(ctx)) Toast.makeText(ctx, "Couldn't refresh. Check your connection.", Toast.LENGTH_SHORT).show() }
-                }) { Icon(Icons.Default.Refresh, "Refresh", tint = Teal) }
+                }) { Icon(Icons.Default.Refresh, "Refresh", tint = Teal, modifier = Modifier.rotate(if (busy) spin.value else 0f)) }
             }
         }
         upd?.let { u ->
@@ -154,7 +167,7 @@ fun Home(onOpen: (String) -> Unit) {
         item(span = full) { Label("METALS · IBJA") }
         items(Metals.list) { m -> MetalCard(m, q[m.id]) { onOpen(m.id) } }
         item(span = full) { Label("WATCHLIST") }
-        items(watch) { w -> StockCard(w, q["s:${w.symbol}"]) { onOpen("s:${w.symbol}") } }
+        items(watch) { w -> StockCard(w, q["s:${w.symbol}"], 6 + watch.indexOf(w)) { onOpen("s:${w.symbol}") } }
         item {
             Box(Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(18.dp)).background(Card2).clickable { adding = true }, contentAlignment = Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -177,10 +190,10 @@ private fun MetalCard(m: Metal, x: Quote?, onClick: () -> Unit) {
         m.id.startsWith("silver") -> listOf(Color(0xFF3F4752), Color(0xFF7B8794))
         else -> listOf(Color(0xFF2F3E5E), Color(0xFF5B73A8))
     }
-    Column(Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(g)).clickable(onClick = onClick).padding(12.dp),
+    Column(Modifier.fillMaxWidth().height(92.dp).appear("m:${m.id}", Metals.list.indexOf(m)).bounceClick(onClick).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(g)).padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween) {
         Text(m.name, fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(x?.let { money(it.price, it.cur) } ?: "—", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = Mono)
+        Text(animMoney(m.id, x?.price, x?.cur ?: "INR"), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = Mono)
         Row {
             Text(m.unit.let { x?.unit ?: it }, fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             x?.pct?.let { Text((if (it >= 0) "▲ " else "▼ ") + "%.2f%%".format(Math.abs(it)), fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Medium) }
@@ -189,16 +202,16 @@ private fun MetalCard(m: Metal, x: Quote?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun StockCard(w: Watch, x: Quote?, onClick: () -> Unit) {
+private fun StockCard(w: Watch, x: Quote?, order: Int, onClick: () -> Unit) {
     val pct = x?.pct
-    Column(Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(18.dp)).background(CardBg).border(1.dp, Card2, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(12.dp),
+    Column(Modifier.fillMaxWidth().height(92.dp).appear("s:${w.symbol}", order).bounceClick(onClick).clip(RoundedCornerShape(18.dp)).background(CardBg).border(1.dp, Card2, RoundedCornerShape(18.dp)).padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween) {
         Column {
             Text(w.symbol.removeSuffix(".NS"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Gold, fontFamily = Mono, maxLines = 1)
             Text(x?.name ?: w.name, fontSize = 10.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(x?.let { money(it.price, it.cur) } ?: "—", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = Mono, maxLines = 1)
+            Text(animMoney("s:${w.symbol}", x?.price, x?.cur ?: ""), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = Mono, maxLines = 1)
             pct?.let { Text((if (it >= 0) "▲" else "▼") + "%.1f%%".format(Math.abs(it)), fontSize = 10.sp, color = if (it >= 0) Teal else Coral, fontWeight = FontWeight.Medium) }
         }
     }
@@ -260,7 +273,7 @@ fun Alerts(onNew: () -> Unit) {
         } else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(al, key = { it.id }) { a ->
                 val cur = curOf(a.assetId, q)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardBg).border(1.dp, Card2, RoundedCornerShape(18.dp)).padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                Row(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardBg).border(1.dp, Card2, RoundedCornerShape(18.dp)).padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(a.assetName, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -384,4 +397,37 @@ private fun Toggle(title: String, sub: String, checked: Boolean, onChange: (Bool
         }
         Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Teal, checkedThumbColor = Bg))
     }
+}
+
+
+private val seen = mutableSetOf<String>()
+private val shown = mutableMapOf<String, Double>()
+
+/** Fade + slide up, staggered by [order]; plays once per item per app run. */
+@Composable
+fun Modifier.appear(key: String, order: Int): Modifier {
+    val a = remember(key) { Animatable(if (seen.contains(key)) 1f else 0f) }
+    LaunchedEffect(key) {
+        if (a.value < 1f) { delay(order * 45L); a.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
+        seen.add(key)
+    }
+    return graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 48f; scaleX = 0.96f + 0.04f * a.value; scaleY = 0.96f + 0.04f * a.value }
+}
+
+/** Springy press-down scale on tap. */
+@Composable
+fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "press")
+    return graphicsLayer { scaleX = sc; scaleY = sc }.clickable(interactionSource = src, indication = null, onClick = onClick)
+}
+
+/** Price text that rolls to its new value whenever it changes. */
+@Composable
+fun animMoney(key: String, price: Double?, cur: String): String {
+    if (price == null) return "—"
+    val a = remember(key) { Animatable((shown[key] ?: (price * 0.97)).toFloat()) }
+    LaunchedEffect(price) { a.animateTo(price.toFloat(), tween(800, easing = FastOutSlowInEasing)); shown[key] = price }
+    return money(a.value.toDouble(), cur)
 }

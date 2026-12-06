@@ -2,7 +2,11 @@ package com.falah.pulse
 
 import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -62,7 +66,7 @@ fun Detail(id: String, onBack: () -> Unit, onAlert: () -> Unit) {
                 else Text(quote?.unit ?: Metals.byId(id)?.unit ?: "", fontSize = 12.sp, color = Muted)
             }
         }
-        Text(quote?.let { money(it.price, cur) } ?: "—", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = FontFamily.Monospace)
+        Text(animMoney(id, quote?.price, cur), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = FontFamily.Monospace)
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = range == "1W", onClick = { range = "1W"; from = keyDaysAgo(7); to = todayKey() }, label = { Text("1 week") })
@@ -121,6 +125,8 @@ private fun Stat(label: String, value: String, sub: String, m: Modifier) {
 
 @Composable
 private fun Chart(p: List<Pt>, color: Color) {
+    val prog = remember(p) { Animatable(0f) }
+    LaunchedEffect(p) { prog.animateTo(1f, tween(1000, easing = FastOutSlowInEasing)) }
     Canvas(Modifier.fillMaxWidth().height(180.dp)) {
         val mn = p.minOf { it.v }; val mx = p.maxOf { it.v }
         val span = (mx - mn).takeIf { it > 0 } ?: 1.0
@@ -129,8 +135,10 @@ private fun Chart(p: List<Pt>, color: Color) {
         val path = Path()
         p.forEachIndexed { i, pt -> if (i == 0) path.moveTo(x(i), y(pt.v)) else path.lineTo(x(i), y(pt.v)) }
         val fill = Path().apply { addPath(path); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
-        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.25f), Color.Transparent)))
-        drawPath(path, color, style = Stroke(width = 4f))
-        drawCircle(color, 7f, Offset(x(p.size - 1), y(p.last().v)))
+        clipRect(right = size.width * prog.value) {
+            drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.25f), Color.Transparent)))
+            drawPath(path, color, style = Stroke(width = 4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        if (prog.value >= 1f) drawCircle(color, 7f, Offset(x(p.size - 1), y(p.last().v)))
     }
 }
