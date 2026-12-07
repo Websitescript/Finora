@@ -1,4 +1,4 @@
-package com.falah.pulse
+package com.finora.app
 
 import android.content.Context
 import kotlinx.coroutines.*
@@ -21,12 +21,29 @@ data class Watch(val symbol: String, val name: String)
 data class Alert(val id: Long, val assetId: String, val assetName: String, val above: Boolean, val target: Double, val active: Boolean = true, val firedAt: Long = 0)
 data class Settings(val alertNotif: Boolean = true, val summary: Boolean = false, val live: Boolean = false)
 
-data class Pt(val k: Int, val v: Double)
+data class Pt(val k: Int, val v: Double, val t: Long = 0)
 private typealias Row = Pair<Int, List<Double?>>
 
 private val MON = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 fun dkLabel(k: Int) = "${k % 100} ${MON[(k / 100) % 100 - 1]}"
 fun dkFull(k: Int) = "${k % 100} ${MON[(k / 100) % 100 - 1]} ${k / 10000}"
+private val DROP = setOf("composite", "limited", "ltd", "ltd.", "lt", "inc", "inc.", "corp", "corp.", "corporation", "co", "co.", "company", "plc", "etf", "index", "-", "&")
+/** "NASDAQ Composite" -> "NASDAQ", "Reliance Industries Ltd" -> "Reliance Industries" */
+fun shortName(n: String): String {
+    val w = n.trim().split(Regex("\\s+")).filter { it.lowercase() !in DROP }
+    return w.take(2).joinToString(" ").ifBlank { n.trim() }
+}
+/** "^IXIC (NASDAQ)", "RELIANCE (Reliance Industries)" */
+fun stockLabel(symbol: String, name: String?): String {
+    val s = symbol.removeSuffix(".NS").removeSuffix(".BO")
+    val n = name?.let { shortName(it) }?.takeIf { it.isNotBlank() && !it.equals(s, true) }
+    return if (n == null) s else "$s ($n)"
+}
+fun timeLabel(t: Long): String {
+    val c = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = t * 1000 }
+    val h = c.get(Calendar.HOUR)
+    return "%d:%02d %s".format(if (h == 0) 12 else h, c.get(Calendar.MINUTE), if (c.get(Calendar.AM_PM) == Calendar.AM) "AM" else "PM")
+}
 fun todayKey(): Int = keyDaysAgo(0)
 fun keyDaysAgo(n: Int): Int {
     val c = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")); c.add(Calendar.DAY_OF_YEAR, -n)
@@ -67,6 +84,8 @@ object Store {
         hist.forEach { (id, m) -> o.put(id, m.toSortedMap().entries.toList().takeLast(500).joinToString(",") { "${it.key}:${it.value}" }) }
         sp(c).edit().putString("hist", o.toString()).apply()
     }
+    fun page(c: Context): Int = sp(c).getInt("w_page", 0)
+    fun setPage(c: Context, v: Int) { sp(c).edit().putInt("w_page", v).apply() }
     val busy = MutableStateFlow(false)
     val last = MutableStateFlow(0L)
 
@@ -267,6 +286,25 @@ object Api {
             }
         }
         return out
+    }
+
+    /** Today's (or the last session's) 5-minute prices, plus the previous close the day's change is measured from. */
+    fun stockIntraday(symbol: String): Pair<List<Pt>, Double?> {
+        val u = "https://query1.finance.yahoo.com/v8/finance/chart/${URLEncoder.encode(symbol, "UTF-8")}?range=1d&interval=5m"
+        val r = JSONObject(get(u)).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
+        val meta = r.getJSONObject("meta")
+        val prev = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", Double.NaN)).takeUnless { it.isNaN() }
+        val ts = r.optJSONArray("timestamp") ?: return emptyList<Pt>() to prev
+        val off = meta.optLong("gmtoffset", 0)
+        val close = r.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).getJSONArray("close")
+        val out = mutableListOf<Pt>()
+        for (i in 0 until ts.length()) {
+            if (close.isNull(i)) continue
+            val t = ts.getLong(i) + off
+            val c = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = t * 1000 }
+            out += Pt(c.get(Calendar.YEAR) * 10000 + (c.get(Calendar.MONTH) + 1) * 100 + c.get(Calendar.DAY_OF_MONTH), close.getDouble(i), t)
+        }
+        return out to prev
     }
 
     /** Stock / index daily closes between two yyyyMMdd keys. */

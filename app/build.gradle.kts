@@ -7,11 +7,11 @@ plugins {
 val buildNo = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {
-    namespace = "com.falah.pulse"
+    namespace = "com.finora.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.falah.pulse"
+        applicationId = "com.finora.app"
         minSdk = 26
         targetSdk = 34
         versionCode = buildNo

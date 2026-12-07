@@ -1,4 +1,4 @@
-package com.falah.pulse
+package com.finora.app
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -8,12 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.widget.RemoteViews
-import android.widget.RemoteViewsService
+import android.view.View
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-const val ACTION_REFRESH = "com.falah.pulse.REFRESH"
+const val ACTION_REFRESH = "com.finora.app.REFRESH"
+const val ACTION_NEXT = "com.finora.app.NEXT"
+const val ACTION_PREV = "com.finora.app.PREV"
 
 fun labelOf(id: String): String =
     if (id.startsWith("s:")) id.removePrefix("s:").removeSuffix(".NS").removeSuffix(".BO")
@@ -35,8 +37,25 @@ object Widgets {
         val t = if (Store.last.value > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(Store.last.value)) else "--"
         rv.setTextViewText(R.id.upd, t)
         if (price) {
-            rv.setRemoteAdapter(R.id.list, Intent(c, PriceListService::class.java))
-            rv.setPendingIntentTemplate(R.id.list, PendingIntent.getActivity(c, 8, Intent(c, MainActivity::class.java), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            val items = Store.widgetItems.value
+            val pages = maxOf(1, (items.size + 3) / 4)
+            val page = Store.page(c).coerceIn(0, pages - 1)
+            val rows = listOf(Triple(R.id.l1, R.id.p1, R.id.c1), Triple(R.id.l2, R.id.p2, R.id.c2), Triple(R.id.l3, R.id.p3, R.id.c3), Triple(R.id.l4, R.id.p4, R.id.c4))
+            rows.forEachIndexed { i, (l, p, ch) ->
+                val id = items.getOrNull(page * 4 + i)
+                val x = id?.let { q[it] }
+                rv.setTextViewText(l, id?.let { rowLabel(it, x) } ?: "")
+                rv.setTextViewText(p, if (id == null) "" else x?.let { money(it.price, it.cur) } ?: "—")
+                val pc = x?.pct
+                rv.setTextViewText(ch, pc?.let { (if (it >= 0) "▲ " else "▼ ") + "%.2f%%".format(Math.abs(it)) } ?: "")
+                rv.setTextColor(ch, if ((pc ?: 0.0) >= 0) Color.parseColor("#2DD4BF") else Color.parseColor("#FF6B6B"))
+            }
+            val vis = if (pages > 1) View.VISIBLE else View.GONE
+            rv.setViewVisibility(R.id.prev, vis); rv.setViewVisibility(R.id.next, vis); rv.setViewVisibility(R.id.pg, vis)
+            rv.setTextViewText(R.id.pg, "${page + 1}/$pages")
+            fun bc(code: Int, action: String) = PendingIntent.getBroadcast(c, code, Intent(c, PriceWidget::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            rv.setOnClickPendingIntent(R.id.prev, bc(3, ACTION_PREV))
+            rv.setOnClickPendingIntent(R.id.next, bc(4, ACTION_NEXT))
             val cfg = PendingIntent.getActivity(c, 7, Intent(c, ConfigActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             rv.setOnClickPendingIntent(R.id.title, cfg)
         } else {
@@ -60,7 +79,6 @@ object Widgets {
         rv.setOnClickPendingIntent(R.id.root, open)
         rv.setOnClickPendingIntent(R.id.refresh, ref)
         m.updateAppWidget(ids, rv)
-        if (price) m.notifyAppWidgetViewDataChanged(ids, R.id.list)
     }
 
     fun pin(c: Context, price: Boolean): Boolean {
@@ -74,7 +92,16 @@ class PriceWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = Widgets.render(c, m, ids, true)
     override fun onReceive(c: Context, i: Intent) {
         super.onReceive(c, i)
-        if (i.action == ACTION_REFRESH) Scheduler.refreshNow(c)
+        when (i.action) {
+            ACTION_REFRESH -> Scheduler.refreshNow(c)
+            ACTION_NEXT, ACTION_PREV -> {
+                Store.load(c)
+                val pages = maxOf(1, (Store.widgetItems.value.size + 3) / 4)
+                val step = if (i.action == ACTION_NEXT) 1 else pages - 1
+                Store.setPage(c, (Store.page(c) + step) % pages)
+                Widgets.updateAll(c)
+            }
+        }
     }
 }
 
@@ -87,32 +114,5 @@ class AlertWidget : AppWidgetProvider() {
 }
 
 fun rowLabel(id: String, x: Quote?): String =
-    labelOf(id) + (if (!id.startsWith("s:")) x?.unit?.substringAfter(" · ", "")?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "" else "")
-
-/** Scrollable list for the Price widget: every price or stock chosen in the picker. */
-class PriceListService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = object : RemoteViewsFactory {
-        val c: Context = applicationContext
-        var items = listOf<String>()
-        override fun onCreate() {}
-        override fun onDataSetChanged() { Store.load(c); items = Store.widgetItems.value }
-        override fun onDestroy() {}
-        override fun getCount() = items.size
-        override fun getViewAt(position: Int): RemoteViews {
-            val id = items[position]
-            val x = Store.quotes.value[id]
-            val rv = RemoteViews(c.packageName, R.layout.widget_row)
-            rv.setTextViewText(R.id.rl, rowLabel(id, x))
-            rv.setTextViewText(R.id.rp, x?.let { money(it.price, it.cur) } ?: "—")
-            val pc = x?.pct
-            rv.setTextViewText(R.id.rc, pc?.let { (if (it >= 0) "▲ " else "▼ ") + "%.2f%%".format(Math.abs(it)) } ?: "")
-            rv.setTextColor(R.id.rc, if ((pc ?: 0.0) >= 0) Color.parseColor("#2DD4BF") else Color.parseColor("#FF6B6B"))
-            rv.setOnClickFillInIntent(R.id.row, Intent())
-            return rv
-        }
-        override fun getLoadingView(): RemoteViews? = null
-        override fun getViewTypeCount() = 1
-        override fun getItemId(position: Int) = position.toLong()
-        override fun hasStableIds() = false
-    }
-}
+    if (id.startsWith("s:")) stockLabel(id.removePrefix("s:"), x?.name ?: Store.watch.value.firstOrNull { "s:${it.symbol}" == id }?.name)
+    else labelOf(id) + (x?.unit?.substringAfter(" · ", "")?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "")

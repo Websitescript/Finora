@@ -1,4 +1,4 @@
-package com.falah.pulse
+package com.finora.app
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
@@ -48,7 +48,7 @@ class ConfigActivity : ComponentActivity() {
 private fun Picker(onSave: (List<String>) -> Unit, onCancel: () -> Unit) {
     val watch by Store.watch.collectAsState()
     val q by Store.quotes.collectAsState()
-    val options = Metals.list.map { it.id to it.name } + watch.map { "s:${it.symbol}" to "${it.symbol.removeSuffix(".NS")} · ${q["s:${it.symbol}"]?.name ?: it.name}" }
+    val options = Metals.list.map { it.id to it.name } + watch.map { "s:${it.symbol}" to stockLabel(it.symbol, q["s:${it.symbol}"]?.name ?: it.name) }
     val selected = remember { mutableStateListOf(*Store.widgetItems.value.toTypedArray()) }
     var known by remember { mutableStateOf(watch.map { it.symbol }.toSet()) }
     var adding by remember { mutableStateOf(false) }
@@ -59,7 +59,7 @@ private fun Picker(onSave: (List<String>) -> Unit, onCancel: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().padding(20.dp, 40.dp, 20.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Widget prices", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("Tick everything the widget should list. The widget scrolls, so there is no limit.", color = Muted, fontSize = 13.sp)
+        Text("Tick everything the widget should list. It shows 4 at a time; flip pages with the ‹ › arrows on the widget.", color = Muted, fontSize = 13.sp)
         LazyColumn(Modifier.weight(1f)) {
             items(options) { (id, name) ->
                 Row(Modifier.fillMaxWidth().clickable { if (id in selected) selected.remove(id) else selected.add(id) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {

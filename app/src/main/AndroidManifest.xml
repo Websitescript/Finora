@@ -10,7 +10,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="Finora"
-        android:theme="@style/Theme.Pulse">
+        android:theme="@style/Theme.Finora">
 
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
@@ -19,7 +19,7 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".ConfigActivity" android:exported="true" android:theme="@style/Theme.Pulse">
+        <activity android:name=".ConfigActivity" android:exported="true" android:theme="@style/Theme.Finora">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
@@ -28,7 +28,9 @@
         <receiver android:name=".PriceWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.falah.pulse.REFRESH" />
+                <action android:name="com.finora.app.REFRESH" />
+                <action android:name="com.finora.app.NEXT" />
+                <action android:name="com.finora.app.PREV" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_price_info" />
         </receiver>
@@ -36,12 +38,10 @@
         <receiver android:name=".AlertWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.falah.pulse.REFRESH" />
+                <action android:name="com.finora.app.REFRESH" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_alert_info" />
         </receiver>
-
-        <service android:name=".PriceListService" android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

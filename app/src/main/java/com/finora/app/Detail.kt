@@ -1,4 +1,4 @@
-package com.falah.pulse
+package com.finora.app
 
 import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
@@ -59,17 +59,27 @@ fun Detail(id: String, onBack: () -> Unit, onAlert: () -> Unit) {
     val title = quote?.name ?: Metals.byId(id)?.name ?: watch.firstOrNull { "s:${it.symbol}" == id }?.name ?: id
     val cur = if (isStock) quote?.cur ?: "" else "INR"
 
-    var range by remember { mutableStateOf("1M") }
+    var range by remember { mutableStateOf(if (isStock) "1D" else "1M") }
+    var base by remember { mutableStateOf<Double?>(null) }
     var from by remember { mutableIntStateOf(keyDaysAgo(30)) }
     var to by remember { mutableIntStateOf(todayKey()) }
     var pts by remember { mutableStateOf<List<Pt>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var sel by remember { mutableStateOf<Pt?>(null) }
 
-    LaunchedEffect(id, from, to) {
-        pts = null; failed = false; sel = null
-        pts = withContext(Dispatchers.IO) { runCatching { History.load(id, from, to) }.getOrElse { failed = true; emptyList() } }
+    LaunchedEffect(id, range, from, to) {
+        pts = null; failed = false; sel = null; base = null
+        val r = withContext(Dispatchers.IO) {
+            runCatching {
+                if (range == "1D") Api.stockIntraday(id.removePrefix("s:")) else History.load(id, from, to) to null
+            }.getOrNull()
+        }
+        if (r == null) failed = true
+        base = r?.second
+        pts = r?.first ?: emptyList()
     }
+    val intra = range == "1D"
+    fun lab(pt: Pt) = if (intra) timeLabel(pt.t) else dkLabel(pt.k)
     BackHandler(onBack = onBack)
 
     fun pick(initial: Int, done: (Int) -> Unit) {
@@ -78,6 +88,21 @@ fun Detail(id: String, onBack: () -> Unit, onAlert: () -> Unit) {
 
     val p = pts
     val scrub = sel
+    @Composable
+    fun Tabs() {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            ((if (isStock) listOf("1 day" to "1D") else emptyList()) + listOf("1 week" to "1W", "1 month" to "1M", "Custom" to "C")).forEach { (l, r) ->
+                RangeTab(l, range == r) {
+                    range = r
+                    when (r) {
+                        "1W" -> { from = keyDaysAgo(7); to = todayKey() }
+                        "1M" -> { from = keyDaysAgo(30); to = todayKey() }
+                        "C" -> pick(from) { f -> pick(to) { t -> from = minOf(f, t); to = maxOf(f, t) } }
+                    }
+                }
+            }
+        }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 8.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
@@ -90,37 +115,15 @@ fun Detail(id: String, onBack: () -> Unit, onAlert: () -> Unit) {
         Text(if (scrub != null) money(scrub.v, cur) else animMoney(id, quote?.price, cur), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = FontFamily.Monospace)
 
         if (p != null && p.size >= 2) {
-            val first = p.first(); val tip = scrub ?: p.last()
+            val first = if (intra) Pt(p.first().k, base ?: p.first().v) else p.first(); val tip = scrub ?: p.last()
             val ch = tip.v - first.v; val pc = if (first.v != 0.0) ch / first.v * 100 else 0.0
             val col = if (p.last().v >= first.v) Teal else Coral
-            Text((if (ch >= 0) "▲ " else "▼ ") + money(Math.abs(ch), cur) + "  (" + "%.2f".format(Math.abs(pc)) + "%)   " + (if (scrub != null) dkFull(scrub.k) else dkLabel(first.k) + " → " + dkLabel(p.last().k)),
+            Text((if (ch >= 0) "▲ " else "▼ ") + money(Math.abs(ch), cur) + "  (" + "%.2f".format(Math.abs(pc)) + "%)   " + (if (scrub != null) (if (intra) timeLabel(scrub.t) else dkFull(scrub.k)) else if (intra) "Today" else dkLabel(first.k) + " → " + dkLabel(p.last().k)),
                 color = if (ch >= 0) Teal else Coral, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Chart(p, col, first, onSel = { sel = it })
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("1 week" to "1W", "1 month" to "1M", "Custom" to "C").forEach { (l, r) ->
-                    RangeTab(l, range == r) {
-                        range = r
-                        when (r) {
-                            "1W" -> { from = keyDaysAgo(7); to = todayKey() }
-                            "1M" -> { from = keyDaysAgo(30); to = todayKey() }
-                            else -> pick(from) { f -> pick(to) { t -> from = minOf(f, t); to = maxOf(f, t) } }
-                        }
-                    }
-                }
-            }
+            Chart(p, col, first, intra, onSel = { sel = it })
+            Tabs()
         } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("1 week" to "1W", "1 month" to "1M", "Custom" to "C").forEach { (l, r) ->
-                    RangeTab(l, range == r) {
-                        range = r
-                        when (r) {
-                            "1W" -> { from = keyDaysAgo(7); to = todayKey() }
-                            "1M" -> { from = keyDaysAgo(30); to = todayKey() }
-                            else -> pick(from) { f -> pick(to) { t -> from = minOf(f, t); to = maxOf(f, t) } }
-                        }
-                    }
-                }
-            }
+            Tabs()
         }
         if (range == "C") Text("${dkFull(from)}  →  ${dkFull(to)}   (tap Custom to change)", color = Muted, fontSize = 12.sp)
 
@@ -132,17 +135,17 @@ fun Detail(id: String, onBack: () -> Unit, onAlert: () -> Unit) {
                 else "Only ${p.size} day of IBJA data for this period so far. Metals history fills in each time Finora updates (and from IBJA's published tables).",
                 color = Muted, fontSize = 13.sp)
             else -> {
-                val first = p.first(); val last = p.last()
+                val first = if (intra) Pt(p.first().k, base ?: p.first().v) else p.first(); val last = p.last()
                 val hi = p.maxByOrNull { it.v }!!; val lo = p.minByOrNull { it.v }!!
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Stat("Start", money(first.v, cur), dkLabel(first.k), Modifier.weight(1f))
-                    Stat("End", money(last.v, cur), dkLabel(last.k), Modifier.weight(1f))
+                    Stat(if (intra) "Prev close" else "Start", money(first.v, cur), if (intra) "" else dkLabel(first.k), Modifier.weight(1f))
+                    Stat(if (intra) "Last" else "End", money(last.v, cur), lab(last), Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Stat("High", money(hi.v, cur), dkLabel(hi.k), Modifier.weight(1f))
-                    Stat("Low", money(lo.v, cur), dkLabel(lo.k), Modifier.weight(1f))
+                    Stat("High", money(hi.v, cur), lab(hi), Modifier.weight(1f))
+                    Stat("Low", money(lo.v, cur), lab(lo), Modifier.weight(1f))
                 }
-                Text("${p.size} trading days · touch and drag the chart to inspect", color = Muted, fontSize = 11.sp)
+                Text((if (intra) "${p.size} five-minute points · latest session" else "${p.size} trading days") + " · touch and drag the chart to inspect", color = Muted, fontSize = 11.sp)
             }
         }
 
@@ -174,7 +177,7 @@ private fun Stat(label: String, value: String, sub: String, m: Modifier) {
 
 /** Groww / TradingView style: thin line, dashed open-price line, price axis on the right, dates below, touch to scrub. */
 @Composable
-private fun Chart(p: List<Pt>, color: Color, open: Pt, onSel: (Pt?) -> Unit) {
+private fun Chart(p: List<Pt>, color: Color, open: Pt, intra: Boolean, onSel: (Pt?) -> Unit) {
     val prog = remember(p) { Animatable(0f) }
     LaunchedEffect(p) { prog.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
     var touchX by remember(p) { mutableStateOf<Float?>(null) }
@@ -216,7 +219,7 @@ private fun Chart(p: List<Pt>, color: Color, open: Pt, onSel: (Pt?) -> Unit) {
         }
         // date axis
         listOf(0, p.size / 2, p.size - 1).distinct().forEach { i ->
-            val t = dkLabel(p[i].k)
+            val t = if (intra) timeLabel(p[i].t) else dkLabel(p[i].k)
             val r = tm.measure(t, label)
             val tx = (x(i) - r.size.width / 2f).coerceIn(0f, w - r.size.width)
             drawText(tm, t, Offset(tx, size.height - bottomPad + 6.dp.toPx()), label)

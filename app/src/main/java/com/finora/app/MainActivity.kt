@@ -1,4 +1,4 @@
-package com.falah.pulse
+package com.finora.app
 
 import android.Manifest
 import android.content.Intent
@@ -206,10 +206,7 @@ private fun StockCard(w: Watch, x: Quote?, order: Int, onClick: () -> Unit) {
     val pct = x?.pct
     Column(Modifier.fillMaxWidth().height(92.dp).appear("s:${w.symbol}", order).bounceClick(onClick).clip(RoundedCornerShape(18.dp)).background(CardBg).border(1.dp, Card2, RoundedCornerShape(18.dp)).padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween) {
-        Column {
-            Text(w.symbol.removeSuffix(".NS"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Gold, fontFamily = Mono, maxLines = 1)
-            Text(x?.name ?: w.name, fontSize = 10.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Text(stockLabel(w.symbol, x?.name ?: w.name), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Gold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.Bottom) {
             Text(animMoney("s:${w.symbol}", x?.price, x?.cur ?: ""), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = Mono, maxLines = 1)
             pct?.let { Text((if (it >= 0) "▲" else "▼") + "%.1f%%".format(Math.abs(it)), fontSize = 10.sp, color = if (it >= 0) Teal else Coral, fontWeight = FontWeight.Medium) }
@@ -360,7 +357,7 @@ fun SettingsScreen() {
         }
 
         Section("WIDGETS") {
-            Text("Choose which prices and stocks the Price widget lists. It scrolls, so add as many as you like. You can also tap FINORA ✎ on the widget.", color = Muted, fontSize = 13.sp)
+            Text("Choose which prices and stocks the Price widget lists, 4 per page. Flip pages with the ‹ › arrows on the widget, or tap FINORA ✎ to edit.", color = Muted, fontSize = 13.sp)
             OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, ConfigActivity::class.java)) }) { Text("Choose widget prices & stocks") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { if (!Widgets.pin(ctx, true)) Toast.makeText(ctx, "Use long-press → Widgets → Finora", Toast.LENGTH_LONG).show() }) { Text("Price widget") }

@@ -1,4 +1,4 @@
-package com.falah.pulse
+package com.finora.app
 
 import android.content.Context
 import android.content.Intent
